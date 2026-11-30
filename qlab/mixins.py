@@ -742,7 +742,12 @@ class QLabMixin:
         if computed and rows:
             resolved = {}
             for name, field in computed.items():
-                values = list(field.resolve(deepcopy(rows), request))
+                input_columns = dict.fromkeys((prepared["pk_field"], *field.requires))
+                resolver_rows = [
+                    deepcopy({column: row[column] for column in input_columns})
+                    for row in rows
+                ]
+                values = list(field.resolve(resolver_rows, request))
                 if len(values) != len(rows):
                     raise ImproperlyConfigured(
                         f"Computed field '{name}' returned {len(values)} values for "

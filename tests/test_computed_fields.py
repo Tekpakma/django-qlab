@@ -79,6 +79,12 @@ def test_required_columns_are_returned_when_selected(client, devices, computed):
     assert all(set(row) == {"id", "name", "device_label"} for row in rows)
 
 
+def test_resolver_only_receives_its_declared_fields_and_pk(client, devices, computed):
+    rows = rows_of(run(client, select_fields=["status", "device_label", "meta_keys"]))
+    assert computed[0]["keys"] == ["id", "name", "team"]
+    assert all("status" in row and row["meta_keys"] == ["k"] for row in rows)
+
+
 def test_resolver_is_called_once_per_page_with_all_rows(client, devices, computed):
     rows_of(run(client, select_fields=["device_label"], page_size=3, order_by=["id"]))
     rows_of(

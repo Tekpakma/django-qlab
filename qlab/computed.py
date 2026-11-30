@@ -71,8 +71,8 @@ class ComputedField:
         Return the value for every row of the current page.
 
         Args:
-            rows: Copies of the row dicts, in output order, with the values of
-                ``requires`` and the primary key (under the name of the pk field).
+            rows: Copies of the row dicts, in output order, containing only the values
+                of ``requires`` and the primary key (under the name of the pk field).
             request: The DRF request, e.g. for per-user results.
 
         Returns:

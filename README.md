@@ -357,8 +357,8 @@ class CustomerUrl(ComputedField):
   sort them locally when all results fit on one page.
 - `resolve(rows, request)` gets all rows of the page (or of one export chunk of
   up to 2000 rows) and returns one value per row, in the same order. Each
-  resolver gets its own copies of the input rows, including the primary key
-  and the values of `requires`.
+  resolver gets its own copies of the input rows, containing only the primary
+  key and the values of its `requires`.
 - QLab caches resolver instances and shares them across requests. Keep
   resolvers stateless, including class attributes, and keep intermediate data
   local to `resolve()`.
