@@ -3,10 +3,13 @@ import io
 
 import pytest
 from django.core.exceptions import ImproperlyConfigured
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
+from django.core.management import call_command
+from django.core.management.base import SystemCheckError
+from django.db import connection, models
+from django.test import override_settings
+from django.test.utils import CaptureQueriesContext, isolate_apps
 
-from qlab.computed import get_computed_fields
+from qlab.computed import ComputedField, get_computed_fields
 from qlab.settings import qlab_settings
 from tests.testapp.computed import DeviceLabel, MetaKeys, TeamName, TooShort
 from tests.testapp.models import Device, Team
@@ -18,18 +21,27 @@ SUGGEST = "/qlab/api/suggest/"
 
 
 @pytest.fixture
-def computed(monkeypatch):
+def computed(settings, monkeypatch):
     """Registers computed fields on Device: as dotted path, as class and as instance."""
-    DeviceLabel.calls.clear()
-    monkeypatch.setitem(
-        qlab_settings.settings,
-        "COMPUTED_FIELDS",
-        {
+    calls = []
+    resolve = DeviceLabel.resolve
+
+    def record_call(self, rows, request):
+        calls.append(
+            {"rows": len(rows), "keys": sorted(rows[0]), "user": request.user.username}
+        )
+        return resolve(self, rows, request)
+
+    monkeypatch.setattr(DeviceLabel, "resolve", record_call)
+    settings.QLAB_SETTINGS = {
+        **settings.QLAB_SETTINGS,
+        "COMPUTED_FIELDS": {
             "testapp.Device.device_label": "tests.testapp.computed.DeviceLabel",
             "TestApp.device.team_name": TeamName,
             "testapp.Device.meta_keys": MetaKeys(),
         },
-    )
+    }
+    return calls
 
 
 def run(client, url=QUERY, **payload):
@@ -59,7 +71,7 @@ def test_columns_only_the_resolver_needs_are_not_returned(client, devices, compu
     rows = rows_of(run(client, select_fields=["device_label"]))
     assert all(set(row) == {"id", "device_label"} for row in rows)
     # ...but the resolver did get them, together with the primary key
-    assert DeviceLabel.calls[0]["keys"] == ["id", "name", "team"]
+    assert computed[0]["keys"] == ["id", "name", "team"]
 
 
 def test_required_columns_are_returned_when_selected(client, devices, computed):
@@ -74,8 +86,8 @@ def test_resolver_is_called_once_per_page_with_all_rows(client, devices, compute
             client, select_fields=["device_label"], page_size=3, page=2, order_by=["id"]
         )
     )
-    assert [call["rows"] for call in DeviceLabel.calls] == [3, 2]
-    assert {call["user"] for call in DeviceLabel.calls} == {"tester"}
+    assert [call["rows"] for call in computed] == [3, 2]
+    assert {call["user"] for call in computed} == {"tester"}
 
 
 def test_a_batched_resolver_needs_one_query_for_the_page(client, devices, computed):
@@ -245,25 +257,29 @@ def test_export_csv_contains_computed_columns(client, devices, computed):
 
 
 def test_export_resolves_computed_fields_in_chunks(client, devices, computed):
+    Device.objects.bulk_create(
+        [Device(name="extra", status="running") for _ in range(1996)]
+    )
     response = run(
         client, EXPORT, select_fields=["device_label"], format="json", order_by=["id"]
     )
+    assert [call["rows"] for call in computed] == [2000]
     body = b"".join(response.streaming_content).decode("utf-8")
-    assert body.count("device_label") == 5
-    assert [call["rows"] for call in DeviceLabel.calls] == [5]
+    assert body.count("device_label") == 2001
+    assert [call["rows"] for call in computed] == [2000, 1]
 
 
 # --- Registration errors ---------------------------------------------------------------
 
 
-def test_a_resolver_must_return_one_value_per_row(client, devices, monkeypatch):
-    monkeypatch.setitem(
-        qlab_settings.settings,
-        "COMPUTED_FIELDS",
-        {"testapp.Device.short": TooShort},
-    )
+@pytest.mark.parametrize("url", [QUERY, EXPORT])
+def test_a_resolver_must_return_one_value_per_row(client, devices, settings, url):
+    settings.QLAB_SETTINGS = {
+        **settings.QLAB_SETTINGS,
+        "COMPUTED_FIELDS": {"testapp.Device.short": TooShort},
+    }
     with pytest.raises(ImproperlyConfigured, match="one value per row"):
-        run(client, select_fields=["short"])
+        run(client, url, select_fields=["short"])
 
 
 @pytest.mark.parametrize(
@@ -274,25 +290,79 @@ def test_a_resolver_must_return_one_value_per_row(client, devices, monkeypatch):
         ({"testapp.Device.1bad": TeamName}, "not a valid field name"),
         ({"testapp.Device.label": object}, "must be a ComputedField"),
         ({"testapp.Device.label": "tests.testapp.nope.Missing"}, "cannot import"),
+        ({"testapp.Missing.label": TeamName}, "unknown model"),
         (
             {"testapp.Team.label": "tests.testapp.computed.MetaKeys"},
             "not a field of Team",
         ),
     ],
 )
-def test_a_wrong_registration_is_reported(monkeypatch, entry, message):
-    monkeypatch.setitem(qlab_settings.settings, "COMPUTED_FIELDS", entry)
-    model = Team if ".Team." in next(iter(entry)) else Device
-    with pytest.raises(ImproperlyConfigured, match=message):
-        get_computed_fields(model)
+def test_a_wrong_registration_fails_the_django_system_check(settings, entry, message):
+    settings.QLAB_SETTINGS = {**settings.QLAB_SETTINGS, "COMPUTED_FIELDS": entry}
+    with pytest.raises(SystemCheckError, match=rf"qlab\.E001.*{message}"):
+        call_command("check", tags=["models"])
 
 
-def test_a_resolver_may_not_require_a_to_many_relation(monkeypatch):
+def test_a_resolver_may_not_require_a_to_many_relation(settings):
     class Bad(TeamName):
         requires = ("device__name",)
 
-    monkeypatch.setitem(
-        qlab_settings.settings, "COMPUTED_FIELDS", {"testapp.Team.names": Bad}
-    )
+    settings.QLAB_SETTINGS = {
+        **settings.QLAB_SETTINGS,
+        "COMPUTED_FIELDS": {"testapp.Team.names": Bad},
+    }
     with pytest.raises(ImproperlyConfigured, match="to-many"):
         get_computed_fields(Team)
+
+
+def test_computed_registry_is_cached_until_settings_change(settings, computed):
+    first = get_computed_fields(Device)
+    assert get_computed_fields(Device) is first
+
+    with override_settings(
+        QLAB_SETTINGS={**settings.QLAB_SETTINGS, "COMPUTED_FIELDS": {}}
+    ):
+        assert get_computed_fields(Device) == {}
+
+    restored = get_computed_fields(Device)
+    assert restored.keys() == first.keys()
+    assert restored["device_label"] is not first["device_label"]
+
+
+@isolate_apps("tests.testapp")
+def test_id_is_reserved_even_when_the_primary_key_has_a_different_name(settings):
+    class CustomPK(models.Model):
+        key = models.CharField(primary_key=True, max_length=50)
+
+        class Meta:
+            app_label = "testapp"
+
+    settings.QLAB_SETTINGS = {
+        **settings.QLAB_SETTINGS,
+        "COMPUTED_FIELDS": {"testapp.CustomPK.id": TeamName},
+    }
+    with pytest.raises(ImproperlyConfigured, match="'id' is reserved"):
+        get_computed_fields(CustomPK)
+
+
+def test_resolvers_cannot_mutate_response_rows_or_other_resolver_inputs(
+    client, devices, settings, computed
+):
+    class MutatingResolver(ComputedField):
+        requires = ("meta",)
+
+        def resolve(self, rows, request):
+            return [row.pop("meta").pop("k") for row in rows]
+
+    settings.QLAB_SETTINGS = {
+        **settings.QLAB_SETTINGS,
+        "COMPUTED_FIELDS": {
+            **settings.QLAB_SETTINGS["COMPUTED_FIELDS"],
+            "testapp.Device.mutating": MutatingResolver,
+        },
+    }
+    rows = rows_of(run(client, select_fields=["meta", "mutating", "meta_keys"]))
+    assert all(
+        row["meta_keys"] == ["k"] and row["meta"]["k"] == row["mutating"]
+        for row in rows
+    )

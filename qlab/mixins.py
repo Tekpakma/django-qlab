@@ -14,6 +14,8 @@ Usage:
 
 import csv
 import json
+from copy import deepcopy
+from itertools import chain
 from time import monotonic
 from typing import Optional
 
@@ -22,7 +24,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.paginator import EmptyPage, PageNotAnInteger, Paginator
 from django.core.serializers.json import DjangoJSONEncoder
-from django.db import models
+from django.db import connections, models
 from django.db.models import Avg, Count, Max, Min, Q, Sum
 from django.http import StreamingHttpResponse
 from django.utils import timezone
@@ -740,7 +742,7 @@ class QLabMixin:
         if computed and rows:
             resolved = {}
             for name, field in computed.items():
-                values = list(field.resolve(rows, request))
+                values = list(field.resolve(deepcopy(rows), request))
                 if len(values) != len(rows):
                     raise ImproperlyConfigured(
                         f"Computed field '{name}' returned {len(values)} values for "
@@ -916,15 +918,6 @@ class QLabMixin:
 
         truncated = total_count > max_rows
         exported = min(total_count, max_rows)
-        _record_query_history(
-            request,
-            payload={**payload, "export_format": export_format},
-            app_label=prepared["app_label"],
-            model_name=query.model,
-            status="success",
-            duration_ms=int((monotonic() - started_at) * 1000),
-            result_count=exported,
-        )
 
         columns = list(query.select_fields)
         if prepared["add_pk_column"]:
@@ -941,14 +934,42 @@ class QLabMixin:
             if chunk:
                 yield from self._finalize_rows(chunk, prepared, request)
 
+        row_iterator = iter_rows()
+        rows = row_iterator
+        if prepared["computed"]:
+            db = connections[queryset.db]
+            # A PostgreSQL server-side cursor opened inside the view's
+            # transaction cannot continue streaming after that transaction ends.
+            transaction_bound_cursor = (
+                db.vendor == "postgresql"
+                and not db.settings_dict.get("DISABLE_SERVER_SIDE_CURSORS")
+                and not db.get_autocommit()
+            )
+            if not transaction_bound_cursor:
+                # The first row is yielded only after all resolvers complete
+                # the first chunk. Surface those failures before sending headers.
+                first_row = next(row_iterator, None)
+                if first_row is not None:
+                    rows = chain((first_row,), row_iterator)
+
+        _record_query_history(
+            request,
+            payload={**payload, "export_format": export_format},
+            app_label=prepared["app_label"],
+            model_name=query.model,
+            status="success",
+            duration_ms=int((monotonic() - started_at) * 1000),
+            result_count=exported,
+        )
+
         timestamp = timezone.now().strftime("%Y%m%d-%H%M%S")
         filename = f"{query.model.lower()}-{timestamp}.{export_format}"
         if export_format == "csv":
             content_type = "text/csv; charset=utf-8"
-            stream = _stream_csv(columns, iter_rows())
+            stream = _stream_csv(columns, rows)
         else:
             content_type = "application/json"
-            stream = _stream_json(iter_rows())
+            stream = _stream_json(rows)
 
         response = StreamingHttpResponse(stream, content_type=content_type)
         response["Content-Disposition"] = f'attachment; filename="{filename}"'

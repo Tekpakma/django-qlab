@@ -28,6 +28,9 @@ Inspect model data, run filtered queries, save and replay them — no custom vie
 > [upgrade notes](docs/release-notes-v0.5.0.md#upgrade-notes) — especially if
 > you scope querysets with a custom ViewSet.
 
+See the [0.6.0 release notes](docs/release-notes-v0.6.0.md) for the metadata
+change and computed field setup.
+
 ## Install
 
 ```bash
@@ -349,17 +352,37 @@ class CustomerUrl(ComputedField):
 { "model": "Order", "select_fields": ["id", "customer_url"] }
 ```
 
-- Select a computed field like any other (query, export). It cannot be filtered,
-  sorted, grouped or aggregated on: it does not exist in the database.
+- Select computed fields in queries and exports. The API supports them only
+  in `select_fields` for queries without aggregations. The bundled UI can
+  sort them locally when all results fit on one page.
 - `resolve(rows, request)` gets all rows of the page (or of one export chunk of
-  2000 rows) and returns one value per row, in the same order. Every row holds
-  the values of `requires` and the primary key.
-- The `requires` columns are fetched with the rows but only returned if the
-  client selected them itself. They may point at fields hidden through
-  `EXCLUDED_FIELDS`: the resolver is your code and decides what it returns.
-- The metadata endpoint lists the field with `"computed": true` and no
-  operations. Wrong registrations (a name that clashes with a real field, an
-  unknown or to-many `requires` path) raise `ImproperlyConfigured`.
+  up to 2000 rows) and returns one value per row, in the same order. Each
+  resolver gets its own copies of the input rows, including the primary key
+  and the values of `requires`.
+- QLab caches resolver instances and shares them across requests. Keep
+  resolvers stateless, including class attributes, and keep intermediate data
+  local to `resolve()`.
+- QLab includes a `requires` column in the response only if the client can
+  access and selects it. Resolvers may still read fields hidden by
+  `EXCLUDED_FIELDS`. Use `request.user` and your application's permission rules
+  to decide which derived values each user may see. For rows the user may
+  not see a value for, return `None` or a redacted value in the same position.
+- The metadata endpoint marks computed fields with `"computed": true` and an
+  empty `allowed_operations` list. Model fields have `"computed": false`.
+- Django's system checks validate registrations, including import paths,
+  name collisions and `requires` paths. The name `id` is reserved for row
+  identification even on models with a differently named primary key.
+  `runserver` runs the check before serving requests. Run
+  `python manage.py check --tag models` during deployment when using a server
+  that skips Django's system checks.
+- CSV and JSON exports usually resolve the first block before sending HTTP
+  headers. With a PostgreSQL server-side cursor and an active transaction
+  (for example, `ATOMIC_REQUESTS`), all blocks are resolved during streaming
+  so the cursor can outlive the request transaction. A resolver failure during
+  streaming can end the download early with HTTP 200 and an incomplete body.
+  `X-QLab-Truncated` reports the configured export row limit only.
+  Compare the received row count with
+  `X-QLab-Exported-Count` to detect incomplete downloads.
 
 ---
 

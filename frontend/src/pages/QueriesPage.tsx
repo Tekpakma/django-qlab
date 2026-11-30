@@ -78,6 +78,7 @@ interface FieldAutocompleteProps {
   className?: string
   autoFocus?: boolean
   compact?: boolean
+  includeComputed?: boolean
   excludeFields?: string[]
   onChange: (value: string) => void
   onRequestMetadata: (modelName: string, appLabel?: string) => Promise<MetadataResponse>
@@ -355,6 +356,7 @@ async function resolveFieldPath(
   rootAppLabel: string | undefined,
   rootMetadata: MetadataResponse | undefined,
   onRequestMetadata: (modelName: string, appLabel?: string) => Promise<MetadataResponse>,
+  includeComputed: boolean,
 ): Promise<FieldResolution> {
   const normalized = query.trim()
   const endsWithPathSeparator = normalized.endsWith('__')
@@ -388,7 +390,9 @@ async function resolveFieldPath(
     currentMetadata = await onRequestMetadata(currentModel, currentAppLabel)
   }
 
-  const directFields = getDirectFields(currentMetadata)
+  const directFields = getDirectFields(currentMetadata).filter(
+    (field) => !field.computed || (includeComputed && traversedSegments.length === 0),
+  )
   const exactField = !endsWithPathSeparator
     ? directFields.find((field) => field.name === partial)
     : null
@@ -571,6 +575,7 @@ const FieldAutocomplete: React.FC<FieldAutocompleteProps> = ({
   className = '',
   autoFocus = false,
   compact = false,
+  includeComputed = false,
   excludeFields,
   onChange,
   onRequestMetadata,
@@ -604,6 +609,7 @@ const FieldAutocomplete: React.FC<FieldAutocompleteProps> = ({
           rootAppLabel,
           rootMetadata,
           onRequestMetadata,
+          includeComputed,
         )
         if (active) {
           setResolution(nextResolution)
@@ -635,7 +641,7 @@ const FieldAutocomplete: React.FC<FieldAutocompleteProps> = ({
     return () => {
       active = false
     }
-  }, [onRequestMetadata, query, rootAppLabel, rootMetadata, rootModel])
+  }, [includeComputed, onRequestMetadata, query, rootAppLabel, rootMetadata, rootModel])
 
   const clearCloseTimer = () => {
     if (closeTimeout.current) {
@@ -981,7 +987,8 @@ const ResultsTable: React.FC<{
   sortField: string
   sortDir: 'asc' | 'desc'
   onSort: (field: string) => void
-}> = ({ rows, selectedRow, onRowSelect, sortField, sortDir, onSort }) => {
+  sortBlockReason: (field: string) => string | undefined
+}> = ({ rows, selectedRow, onRowSelect, sortField, sortDir, onSort, sortBlockReason }) => {
   if (rows.length === 0) {
     return <div className="empty-state">No results</div>
   }
@@ -993,15 +1000,19 @@ const ResultsTable: React.FC<{
       <table>
         <thead>
           <tr>
-            {columns.map((column) => (
-              <th
-                key={column}
-                className={sortField === column ? 'sorted' : ''}
-                onClick={() => onSort(column)}
-              >
-                {column} {sortField === column ? (sortDir === 'asc' ? '↑' : '↓') : ''}
-              </th>
-            ))}
+            {columns.map((column) => {
+              const reason = sortBlockReason(column)
+              return (
+                <th
+                  key={column}
+                  className={reason ? 'unsortable' : sortField === column ? 'sorted' : undefined}
+                  onClick={reason ? undefined : () => onSort(column)}
+                  title={reason}
+                >
+                  {column} {sortField === column ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                </th>
+              )
+            })}
           </tr>
         </thead>
         <tbody>
@@ -1106,8 +1117,12 @@ export const QueriesPage: React.FC<QueriesPageProps> = ({
     [directFields],
   )
   const validLookupNames = useMemo(
-    () => new Set(activeMetadata?.all_lookups || directFieldNames),
+    () => new Set([...(activeMetadata?.all_lookups || []), ...directFieldNames]),
     [activeMetadata, directFieldNames],
+  )
+  const computedFieldNames = useMemo(
+    () => new Set(directFields.filter((field) => field.computed).map((field) => field.name)),
+    [directFields],
   )
   // all_lookups only goes as deep as the metadata relation depth; deeper paths
   // (e.g. from saved queries) are still valid if they start at a direct field —
@@ -1117,7 +1132,7 @@ export const QueriesPage: React.FC<QueriesPageProps> = ({
     return (path: string) =>
       validLookupNames.has(path) || (path.includes('__') && direct.has(path.split('__')[0]))
   }, [directFieldNames, validLookupNames])
-  const fallbackField = directFieldNames[0] || 'id'
+  const fallbackField = directFields.find((field) => !field.computed)?.name || 'id'
   const hasAppliedPreset = useRef(false)
 
   const [filters, setFilters] = useState<FilterGroupNode>(() => {
@@ -1408,8 +1423,6 @@ export const QueriesPage: React.FC<QueriesPageProps> = ({
     })
   }
 
-  const availableFields = selectedFields.length < validLookupNames.size
-
   const hasIncompleteFilters = useMemo(() => {
     const walk = (node: FilterNode): boolean => {
       if (node.type === 'condition') {
@@ -1435,6 +1448,10 @@ export const QueriesPage: React.FC<QueriesPageProps> = ({
     const walk = (node: FilterNode) => {
       if (problem) return
       if (node.type === 'condition') {
+        if (node.value.trim() && computedFieldNames.has(node.field.trim())) {
+          problem = 'Computed fields cannot be used in filters.'
+          return
+        }
         const issue = validateTypedInput(fieldTypeOf(activeMetadata, node.field), node.op, node.value)
         if (issue && node.value.trim()) problem = `${node.field} ${issue}`
         return
@@ -1448,13 +1465,26 @@ export const QueriesPage: React.FC<QueriesPageProps> = ({
       if (issue) problem = `${row.alias} ${issue}`
     })
     return problem
-  }, [filters, havingRows, activeMetadata, aggregations])
+  }, [filters, havingRows, activeMetadata, aggregations, computedFieldNames])
+
+  const multiPageResults = Boolean(results && (results.next !== null || results.previous !== null))
+  const sortBlockReason = (field: string) => {
+    if (!multiPageResults) return
+    const payload = lastRunPayload.current
+    if (!activeMetadata || payload?.model.toLowerCase() !== activeModel.toLowerCase() ||
+        (payload.app_label && payload.app_label !== activeAppLabel)) {
+      return 'Load the model for these results to sort across pages.'
+    }
+    if (!payload.aggregations?.length && computedFieldNames.has(field)) {
+      return 'Computed fields can only be sorted on a single page.'
+    }
+  }
 
   const handleSort = (field: string) => {
+    if (sortBlockReason(field)) return
     const nextDir: 'asc' | 'desc' = sortField === field && sortDir === 'asc' ? 'desc' : 'asc'
-    const multiPage = Boolean(results && (results.next !== null || results.previous !== null))
 
-    if (!multiPage) {
+    if (!multiPageResults) {
       // Everything is on screen — sort locally.
       setSortField(field)
       setSortDir(nextDir)
@@ -1482,6 +1512,15 @@ export const QueriesPage: React.FC<QueriesPageProps> = ({
   }
 
   const isAggregating = aggregations.some((row) => row.field.trim() || row.function === 'count')
+  const hasComputedSelection = selectedFields.some((field) => computedFieldNames.has(field))
+  const availableFields = [...validLookupNames].some(
+    (field) => !selectedFields.includes(field) && (!isAggregating || !computedFieldNames.has(field)),
+  )
+  const aggregationProblem = isAggregating && hasComputedSelection
+    ? 'Remove computed fields from GROUP BY.'
+    : aggregations.some((row) => computedFieldNames.has(row.field.trim()))
+      ? 'Computed fields cannot be used in aggregations.'
+      : null
 
   // Grouping by a unique field (pk or unique=True) makes every group a single
   // row — almost never what someone building an aggregation wants.
@@ -1600,8 +1639,9 @@ export const QueriesPage: React.FC<QueriesPageProps> = ({
       setError('Every filter rule needs a field and a value.')
       return false
     }
-    if (!explicitPayload && !continuing && filterProblem) {
-      setError(filterProblem)
+    const builderProblem = filterProblem || aggregationProblem
+    if (!explicitPayload && !continuing && builderProblem) {
+      setError(builderProblem)
       return false
     }
 
@@ -1748,8 +1788,9 @@ export const QueriesPage: React.FC<QueriesPageProps> = ({
   }
 
   const handleShare = async () => {
-    if (filterProblem) {
-      setError(filterProblem)
+    const builderProblem = filterProblem || aggregationProblem
+    if (builderProblem) {
+      setError(builderProblem)
       return
     }
     setShareState('working')
@@ -1867,6 +1908,7 @@ export const QueriesPage: React.FC<QueriesPageProps> = ({
                       rootAppLabel={activeAppLabel}
                       rootMetadata={activeMetadata}
                       onRequestMetadata={onRequestMetadata}
+                      includeComputed={!isAggregating}
                       excludeFields={selectedFields}
                       onChange={setFieldSearch}
                       onSubmit={(path) => {
@@ -1889,10 +1931,14 @@ export const QueriesPage: React.FC<QueriesPageProps> = ({
           <div className="aggregation-section">
             <div className="aggregation-header">
               <span className="from-label">AGGREGATE</span>
-              <button className="btn btn-ghost mini" type="button" onClick={addAggregation}>
+              <button className="btn btn-ghost mini" type="button" onClick={addAggregation} disabled={hasComputedSelection}>
                 + Aggregation
               </button>
+              {hasComputedSelection && !isAggregating && (
+                <span className="field-hint">Remove computed fields to add an aggregation.</span>
+              )}
             </div>
+            {aggregationProblem && <div className="field-hint aggregation-warning">{aggregationProblem}</div>}
             {aggregations.map((row) => (
               <div key={row.id} className="aggregation-row">
                 <FieldAutocomplete
@@ -2036,6 +2082,7 @@ export const QueriesPage: React.FC<QueriesPageProps> = ({
               disabled={
                 isLoading ||
                 metadataLoading ||
+                Boolean(aggregationProblem) ||
                 directFieldNames.length === 0 ||
                 selectedFields.length === 0
               }
@@ -2050,6 +2097,7 @@ export const QueriesPage: React.FC<QueriesPageProps> = ({
                 onClick={openSaveDialog}
                 disabled={
                   metadataLoading ||
+                  Boolean(aggregationProblem) ||
                   directFieldNames.length === 0 ||
                   selectedFields.length === 0
                 }
@@ -2061,7 +2109,7 @@ export const QueriesPage: React.FC<QueriesPageProps> = ({
               className="btn btn-ghost"
               title="Copy a short link to this query (fields, filters, aggregations, sorting)"
               onClick={() => void handleShare()}
-              disabled={directFieldNames.length === 0 || shareState === 'working'}
+              disabled={Boolean(aggregationProblem) || directFieldNames.length === 0 || shareState === 'working'}
             >
               <IconShare />{' '}
               {shareState === 'working'
@@ -2250,6 +2298,7 @@ export const QueriesPage: React.FC<QueriesPageProps> = ({
               sortField={sortField}
               sortDir={sortDir}
               onSort={handleSort}
+              sortBlockReason={sortBlockReason}
             />
           )}
 

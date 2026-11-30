@@ -750,6 +750,7 @@ th {
   overflow-wrap: anywhere;
 }
 th:hover { color: var(--muted2); }
+th.unsortable { cursor: default; color: var(--muted); }
 th.sorted { color: var(--accent); }
 td {
   padding: 9px 12px; border-bottom: 1px solid var(--border);

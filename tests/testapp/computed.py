@@ -3,17 +3,13 @@ from tests.testapp.models import Team
 
 
 class DeviceLabel(ComputedField):
-    """Reads regular fields; remembers how it was called."""
+    """Reads regular fields."""
 
     requires = ("name", "team")
     label = "Device label"
     help_text = "Name and team id"
-    calls = []
 
     def resolve(self, rows, request):
-        DeviceLabel.calls.append(
-            {"rows": len(rows), "keys": sorted(rows[0]), "user": request.user.username}
-        )
         return [f"{row['name']} ({row['team']})" for row in rows]
 
 

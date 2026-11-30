@@ -16,7 +16,7 @@ import re
 from typing import Optional
 
 from django.apps import apps
-from pydantic import BaseModel, PrivateAttr, field_validator, model_validator
+from pydantic import BaseModel, field_validator, model_validator
 
 from qlab.computed import get_computed_fields
 from qlab.helpers import (
@@ -183,8 +183,6 @@ class QueryFilter(BaseModel):
     page: int = 1
     app_label: Optional[str] = None
 
-    _computed: Optional[dict] = PrivateAttr(default=None)
-
     @field_validator("count")
     def validate_count(cls, count: Optional[str]) -> Optional[str]:
         if count is not None and count not in ("exact", "estimate", "none"):
@@ -323,7 +321,7 @@ class QueryFilter(BaseModel):
                     "type": "value_error.empty_select_fields",
                 }
             )
-        computed = self._computed_fields(model)
+        computed = get_computed_fields(model)
         for field in self.select_fields:
             if field in computed:
                 if self.aggregations:
@@ -629,12 +627,6 @@ class QueryFilter(BaseModel):
                     }
                 )
 
-    def _computed_fields(self, model) -> dict:
-        """The computed fields of ``model``, looked up once per query."""
-        if self._computed is None:
-            self._computed = get_computed_fields(model)
-        return self._computed
-
     def _validate_field(self, model, field: str, errors: list) -> bool:
         """
         Validate a single field path.
@@ -671,7 +663,7 @@ class QueryFilter(BaseModel):
             >>> errors
             [{'loc': ('field',), 'msg': "Field 'invalid_field' does not exist...", ...}]
         """
-        if field in self._computed_fields(model):
+        if field in get_computed_fields(model):
             errors.append(
                 {
                     "loc": ("field",),
