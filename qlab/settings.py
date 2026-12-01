@@ -5,6 +5,7 @@ Allows users to customize QLab behavior via Django settings.
 """
 
 from django.conf import settings
+from django.core.signals import setting_changed
 
 # Default settings
 QLAB_DEFAULTS = {
@@ -63,10 +64,10 @@ class QLABSettings:
     """
 
     def __init__(self):
-        # Get user settings from Django settings
-        user_settings = getattr(settings, "QLAB_SETTINGS", {})
+        self.reload()
 
-        # Merge with defaults
+    def reload(self):
+        user_settings = getattr(settings, "QLAB_SETTINGS", {})
         self.settings = {**QLAB_DEFAULTS, **user_settings}
 
     def __getattr__(self, name):
@@ -81,3 +82,11 @@ class QLABSettings:
 
 
 qlab_settings = QLABSettings()
+
+
+def _reload_on_setting_changed(*, setting, **kwargs):
+    if setting == "QLAB_SETTINGS":
+        qlab_settings.reload()
+
+
+setting_changed.connect(_reload_on_setting_changed)

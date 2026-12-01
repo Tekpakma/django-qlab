@@ -35,10 +35,11 @@ from functools import lru_cache
 from typing import Optional
 
 from django.apps import apps
-from django.conf import settings
 from django.core.checks import Error
 from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
 from django.utils.module_loading import import_string
+
+from qlab.settings import qlab_settings
 
 _NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -149,7 +150,7 @@ def _validate(model, key: str, name: str, field: ComputedField) -> None:
 
 
 def _configured_entries():
-    configured = getattr(settings, "QLAB_SETTINGS", {}).get("COMPUTED_FIELDS")
+    configured = qlab_settings.COMPUTED_FIELDS
     if configured is None:
         return
     if not isinstance(configured, Mapping):
