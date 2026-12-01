@@ -278,14 +278,25 @@ def test_export_resolves_computed_fields_in_chunks(client, devices, computed):
 # --- Registration errors ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize("url", [QUERY, EXPORT])
-def test_a_resolver_must_return_one_value_per_row(client, devices, settings, url):
+def test_a_resolver_must_return_one_value_per_row(client, devices, settings):
     settings.QLAB_SETTINGS = {
         **settings.QLAB_SETTINGS,
         "COMPUTED_FIELDS": {"testapp.Device.short": TooShort},
     }
     with pytest.raises(ImproperlyConfigured, match="one value per row"):
-        run(client, url, select_fields=["short"])
+        run(client, QUERY, select_fields=["short"])
+
+
+def test_a_resolver_failing_in_the_first_export_chunk_returns_a_json_error(
+    client, devices, settings
+):
+    settings.QLAB_SETTINGS = {
+        **settings.QLAB_SETTINGS,
+        "COMPUTED_FIELDS": {"testapp.Device.short": TooShort},
+    }
+    response = run(client, EXPORT, select_fields=["short"])
+    assert response.status_code == 500
+    assert "one value per row" in response.content.decode("utf-8")
 
 
 @pytest.mark.parametrize(
@@ -303,6 +314,7 @@ def test_a_resolver_must_return_one_value_per_row(client, devices, settings, url
         ),
     ],
 )
+@pytest.mark.django_db
 def test_a_wrong_registration_fails_the_django_system_check(settings, entry, message):
     settings.QLAB_SETTINGS = {**settings.QLAB_SETTINGS, "COMPUTED_FIELDS": entry}
     with pytest.raises(SystemCheckError, match=rf"qlab\.E001.*{message}"):

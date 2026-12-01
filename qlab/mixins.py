@@ -14,6 +14,7 @@ Usage:
 
 import csv
 import json
+import logging
 from copy import deepcopy
 from itertools import chain
 from time import monotonic
@@ -54,6 +55,8 @@ from qlab.serializers import (
     SuggestRequestSerializer,
 )
 from qlab.settings import qlab_settings
+
+logger = logging.getLogger(__name__)
 
 # Reusable error response schema for Swagger
 _ERROR_SCHEMA = inline_serializer(
@@ -953,7 +956,21 @@ class QLabMixin:
             if not transaction_bound_cursor:
                 # The first row is yielded only after all resolvers complete
                 # the first chunk. Surface those failures before sending headers.
-                first_row = next(row_iterator, None)
+                try:
+                    first_row = next(row_iterator, None)
+                except Exception as e:
+                    logger.exception("QLab export failed in the first chunk")
+                    return self._error_response(
+                        request,
+                        payload,
+                        app_label=prepared["app_label"],
+                        model_name=query.model,
+                        started_at=started_at,
+                        loc="computed_fields",
+                        msg=f"Export failed: {e}",
+                        error_type="server_error",
+                        status=500,
+                    )
                 if first_row is not None:
                     rows = chain((first_row,), row_iterator)
 
