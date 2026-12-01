@@ -5,6 +5,7 @@ Allows users to customize QLab behavior via Django settings.
 """
 
 from django.conf import settings
+from django.core.signals import setting_changed
 
 # Default settings
 QLAB_DEFAULTS = {
@@ -39,6 +40,9 @@ QLAB_DEFAULTS = {
     # "app_label.Model.field" entries that are never exposed (metadata, query,
     # suggest). None = default: the user model's password hash.
     "EXCLUDED_FIELDS": None,
+    # "app_label.Model.field" -> ComputedField (class, instance or dotted path); see
+    # qlab.computed. Selectable like model fields, resolved per page of rows.
+    "COMPUTED_FIELDS": None,
     # Run history rows kept per user; older rows are pruned. 0 = keep all.
     "HISTORY_RETENTION": 1000,
     "INCLUDE_MODEL_COUNTS": False,
@@ -60,10 +64,10 @@ class QLABSettings:
     """
 
     def __init__(self):
-        # Get user settings from Django settings
-        user_settings = getattr(settings, "QLAB_SETTINGS", {})
+        self.reload()
 
-        # Merge with defaults
+    def reload(self):
+        user_settings = getattr(settings, "QLAB_SETTINGS", {})
         self.settings = {**QLAB_DEFAULTS, **user_settings}
 
     def __getattr__(self, name):
@@ -78,3 +82,11 @@ class QLABSettings:
 
 
 qlab_settings = QLABSettings()
+
+
+def _reload_on_setting_changed(*, setting, **kwargs):
+    if setting == "QLAB_SETTINGS":
+        qlab_settings.reload()
+
+
+setting_changed.connect(_reload_on_setting_changed)

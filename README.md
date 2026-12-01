@@ -19,6 +19,7 @@ Inspect model data, run filtered queries, save and replay them — no custom vie
 - Saved queries with create, update, delete and bulk operations
 - Query run history with replay and save-from-history
 - Per-user settings stored in the database
+- Computed fields: values that are not columns, resolved per page of rows
 - Django admin integration for all persistence models
 
 ---
@@ -26,6 +27,9 @@ Inspect model data, run filtered queries, save and replay them — no custom vie
 > **Upgrading to 0.5.0?** Run `migrate`, check the model registry and read the
 > [upgrade notes](docs/release-notes-v0.5.0.md#upgrade-notes) — especially if
 > you scope querysets with a custom ViewSet.
+
+See the [0.6.0 release notes](docs/release-notes-v0.6.0.md) for the metadata
+change and computed field setup.
 
 ## Install
 
@@ -151,6 +155,7 @@ QLAB_SETTINGS = {
     "MAX_SHARE_PAYLOAD_BYTES": 65536,  # max size of a shared query payload
     "QUERY_VIEWSET": "qlab.api_views.QLabFrontendApiViewSet",  # scoped ViewSet
     "EXCLUDED_FIELDS": None,        # "app.Model.field" never exposed; None = user password
+    "COMPUTED_FIELDS": None,        # "app.Model.field" -> ComputedField, see "Computed fields"
     "HISTORY_RETENTION": 1000,      # run history kept per user; 0 = keep all
     "MAX_IN_VALUES": 200,           # max values in an in/not_in/between list
     "DEFAULT_COUNT_MODE": "exact",  # exact | estimate | none
@@ -313,6 +318,71 @@ Pass `next_cursor` back as `cursor` to load the next slice. `match` may be
 `"prefix"` (default) or `"contains"`. For large tables index the suggested
 columns (on PostgreSQL a `text_pattern_ops` or trigram index for prefix and
 contains matching).
+
+### Computed fields
+
+Some values a table needs are not columns: a link built from several tables,
+a label derived from a JSON field, a censored copy of a field you hide with
+`EXCLUDED_FIELDS`. Declare them per model; they are resolved for one page of
+rows at a time, so they can load what they need with a few queries instead of
+one per row.
+
+```python
+# settings.py
+QLAB_SETTINGS = {
+    "COMPUTED_FIELDS": {"shop.Order.customer_url": "shop.qlab.CustomerUrl"},
+}
+
+# shop/qlab.py
+from qlab.computed import ComputedField
+
+class CustomerUrl(ComputedField):
+    requires = ("customer",)          # model fields the value is derived from
+    label = "Customer URL"            # optional, shown in the metadata
+
+    def resolve(self, rows, request):
+        slugs = dict(
+            Customer.objects.filter(pk__in={row["customer"] for row in rows})
+            .values_list("pk", "slug")
+        )
+        return [f"/customers/{slugs[row['customer']]}/" for row in rows]
+```
+
+```json
+{ "model": "Order", "select_fields": ["id", "customer_url"] }
+```
+
+- Select computed fields in queries and exports. The API supports them only
+  in `select_fields` for queries without aggregations. The bundled UI can
+  sort them locally when all results fit on one page.
+- `resolve(rows, request)` gets all rows of the page (or of one export chunk of
+  up to 2000 rows) and returns one value per row, in the same order. Each
+  resolver gets its own copies of the input rows, containing only the primary
+  key and the values of its `requires`.
+- QLab caches resolver instances and shares them across requests. Keep
+  resolvers stateless, including class attributes, and keep intermediate data
+  local to `resolve()`.
+- QLab includes a `requires` column in the response only if the client can
+  access and selects it. Resolvers may still read fields hidden by
+  `EXCLUDED_FIELDS`. Use `request.user` and your application's permission rules
+  to decide which derived values each user may see. For rows the user may
+  not see a value for, return `None` or a redacted value in the same position.
+- The metadata endpoint marks computed fields with `"computed": true` and an
+  empty `allowed_operations` list. Model fields have `"computed": false`.
+- Django's system checks validate registrations, including import paths,
+  name collisions and `requires` paths. The name `id` is reserved for row
+  identification even on models with a differently named primary key.
+  `runserver` runs the check before serving requests. Run
+  `python manage.py check --tag models` during deployment when using a server
+  that skips Django's system checks.
+- CSV and JSON exports usually resolve the first block before sending HTTP
+  headers. With a PostgreSQL server-side cursor and an active transaction
+  (for example, `ATOMIC_REQUESTS`), all blocks are resolved during streaming
+  so the cursor can outlive the request transaction. A resolver failure during
+  streaming can end the download early with HTTP 200 and an incomplete body.
+  `X-QLab-Truncated` reports the configured export row limit only.
+  Compare the received row count with
+  `X-QLab-Exported-Count` to detect incomplete downloads.
 
 ---
 

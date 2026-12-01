@@ -70,6 +70,7 @@ export interface MetadataField {
   required: boolean
   primary_key?: boolean
   unique?: boolean
+  computed?: boolean
   allowed_operations: string[]
   related_model?: string | null
   related_app_label?: string | null

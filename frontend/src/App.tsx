@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { TopNav, TabId, ThemeMode } from './components/TopNav'
 import { ContentSidebar, DocsNavGroup, RecentQuery } from './components/ContentSidebar'
-import { HomePage } from './pages/HomePage'
+import { CURRENT_VERSION, HomePage } from './pages/HomePage'
 import { QueriesPage } from './pages/QueriesPage'
 import {
   DocsEntry,
@@ -699,6 +699,7 @@ export default function App() {
   const colors = ['#4a9eff', '#7cbcff', '#ad4eff', '#2c7be5', '#8c84ff', '#00efff']
   const buildFieldNotes = (field: MetadataField) => {
     const notes: string[] = []
+    if (field.computed) notes.push('Computed · read-only')
     if (field.primary_key) notes.push('Primary key')
     if (field.max_length) notes.push(`max_length=${field.max_length}`)
     if (field.related_model) notes.push(`${field.type === 'reverse_relation' ? '←' : '→'} ${field.related_model}`)
@@ -854,7 +855,7 @@ export default function App() {
         onTabChange={setActiveTab}
         theme={theme}
         onThemeToggle={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')}
-        version="v0.5.0"
+        version={CURRENT_VERSION}
       />
 
       <div className="app-content">

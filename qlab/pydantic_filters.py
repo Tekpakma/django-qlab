@@ -18,6 +18,7 @@ from typing import Optional
 from django.apps import apps
 from pydantic import BaseModel, field_validator, model_validator
 
+from qlab.computed import get_computed_fields
 from qlab.helpers import (
     check_attribute_operation,
     check_value_type,
@@ -320,7 +321,21 @@ class QueryFilter(BaseModel):
                     "type": "value_error.empty_select_fields",
                 }
             )
+        computed = get_computed_fields(model)
         for field in self.select_fields:
+            if field in computed:
+                if self.aggregations:
+                    errors.append(
+                        {
+                            "loc": ("select_fields", field),
+                            "msg": (
+                                f"Computed field '{field}' cannot be selected in an "
+                                "aggregation query."
+                            ),
+                            "type": "value_error.computed_field",
+                        }
+                    )
+                continue
             self._validate_field(model, field, errors)
 
         # --- Validate Filter Fields ---
@@ -648,6 +663,18 @@ class QueryFilter(BaseModel):
             >>> errors
             [{'loc': ('field',), 'msg': "Field 'invalid_field' does not exist...", ...}]
         """
+        if field in get_computed_fields(model):
+            errors.append(
+                {
+                    "loc": ("field",),
+                    "msg": (
+                        f"Field '{field}' is computed and can only be selected, "
+                        "not filtered, sorted or aggregated on."
+                    ),
+                    "type": "value_error.computed_field",
+                }
+            )
+            return False
         # First check if the syntax is valid (alphanumeric + underscores + __)
         if not is_valid_lookup_syntax(field):
             errors.append(

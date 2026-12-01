@@ -1,4 +1,5 @@
 import React from 'react'
+import { version } from '../../package.json'
 import './HomePage.css'
 
 interface ReleaseEntry {
@@ -18,22 +19,15 @@ interface RoadmapItem {
   status: 'In progress' | 'Planned'
 }
 
-const CURRENT_VERSION = 'v0.5.0'
-const CURRENT_RELEASE_DATE = 'Nov 11, 2026'
+export const CURRENT_VERSION = `v${version}`
 const CURRENT_RELEASE_NOTES = [
-  'Export all: download every result row as CSV in one go, not just the current page.',
-  'HAVING: filter aggregated groups by their computed values (e.g. only groups with count ≥ 10). count no longer needs a field.',
-  'Saved queries: edit filter values inline in the Saved tab without reopening the Query Builder.',
-  'Share links are now short server-side links, so large queries can be shared too. They include aggregations and sorting.',
-  'Sorting: order_by in the API; clicking a column header sorts the whole result set when it spans several pages.',
-  'More filter operators (in, not in, between, starts with, ends with), offered per field type in the builder.',
-  'Count modes (exact, estimate, none) for faster paging on large tables, plus a typeahead endpoint for field values.',
-  'Fixed: grouping by a field other than the primary key returned one row per record instead of one per group.',
-  'Fixed: invalid payloads now return a clear 400 error instead of a server error, and misspelled filter keys are rejected instead of silently ignored.',
-  'Fixed: a custom get_queryset() now also applies to exports and saved-query runs (configure QUERY_VIEWSET).',
+  'Computed fields add application-defined values to query results and CSV or JSON exports.',
+  'Select computed fields in the Query Builder and sort them locally when all results fit on one page.',
+  'Django system checks flag invalid computed field registrations.',
 ]
 
 const PREVIOUS_RELEASES: ReleaseEntry[] = [
+  { version: 'v0.5.0', summary: 'Export all, HAVING filters, editable saved queries, and short share links.' },
   { version: 'v0.4.x', summary: 'Aggregations, UI redesign, pagination and saved-query fixes.' },
   { version: 'v0.3.x', summary: 'Frontend integration, model metadata, and pagination fixes.' },
 ]
@@ -51,7 +45,6 @@ export const HomePage: React.FC<HomePageProps> = ({ stats }) => (
       <div className="home-card">
         <div className="home-release-head">
           <span className="home-release-version">{CURRENT_VERSION}</span>
-          <span className="home-release-date">Released {CURRENT_RELEASE_DATE}</span>
         </div>
         <ul className="home-release-notes">
           {CURRENT_RELEASE_NOTES.map((note) => (

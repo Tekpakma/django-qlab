@@ -1,0 +1,35 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: "3.10"
+            django: "Django>=5.2,<5.3"
+          - python: "3.12"
+            django: "Django>=5.2,<5.3"
+          - python: "3.12"
+            django: "Django>=6.1,<6.2"
+          - python: "3.13"
+            django: "Django>=6.1,<6.2"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]" "${{ matrix.django }}"
+      - name: Lint
+        run: python -m ruff check qlab tests
+      - name: Test
+        run: python -m pytest -q
