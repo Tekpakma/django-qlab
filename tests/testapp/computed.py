@@ -39,3 +39,10 @@ class TooShort(ComputedField):
 
     def resolve(self, rows, request):
         return [row["name"] for row in rows[:-1]]
+
+
+class Exploding(ComputedField):
+    requires = ("name",)
+
+    def resolve(self, rows, request):
+        raise RuntimeError("SELECT secret FROM testapp_device")

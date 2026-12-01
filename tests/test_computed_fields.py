@@ -10,8 +10,15 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext, isolate_apps
 
 from qlab.computed import ComputedField, get_computed_fields
+from qlab.models import QueryRunHistory
 from qlab.settings import qlab_settings
-from tests.testapp.computed import DeviceLabel, MetaKeys, TeamName, TooShort
+from tests.testapp.computed import (
+    DeviceLabel,
+    Exploding,
+    MetaKeys,
+    TeamName,
+    TooShort,
+)
 from tests.testapp.models import Device, Team
 
 QUERY = "/qlab/api/query/"
@@ -297,6 +304,22 @@ def test_a_resolver_failing_in_the_first_export_chunk_returns_a_json_error(
     response = run(client, EXPORT, select_fields=["short"])
     assert response.status_code == 500
     assert "one value per row" in response.content.decode("utf-8")
+
+
+def test_unexpected_resolver_errors_are_not_exposed_to_the_client(
+    client, devices, settings
+):
+    settings.QLAB_SETTINGS = {
+        **settings.QLAB_SETTINGS,
+        "COMPUTED_FIELDS": {"testapp.Device.boom": Exploding},
+    }
+    response = run(client, EXPORT, select_fields=["boom"])
+    assert response.status_code == 500
+    assert "SELECT secret" not in response.content.decode("utf-8")
+    assert "computed fields" in response.content.decode("utf-8")
+    assert not QueryRunHistory.objects.filter(
+        error_message__contains="SELECT secret"
+    ).exists()
 
 
 @pytest.mark.parametrize(

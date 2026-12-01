@@ -958,8 +958,16 @@ class QLabMixin:
                 # the first chunk. Surface those failures before sending headers.
                 try:
                     first_row = next(row_iterator, None)
-                except Exception as e:
+                except ImproperlyConfigured as e:
+                    # Configuration errors (e.g. wrong number of values) are safe to show.
                     logger.exception("QLab export failed in the first chunk")
+                    error_msg = f"Export failed: {e}"
+                except Exception:
+                    logger.exception("QLab export failed in the first chunk")
+                    error_msg = "Export failed while resolving computed fields."
+                else:
+                    error_msg = None
+                if error_msg is not None:
                     return self._error_response(
                         request,
                         payload,
@@ -967,7 +975,7 @@ class QLabMixin:
                         model_name=query.model,
                         started_at=started_at,
                         loc="computed_fields",
-                        msg=f"Export failed: {e}",
+                        msg=error_msg,
                         error_type="server_error",
                         status=500,
                     )
