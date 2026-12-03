@@ -60,6 +60,29 @@ def test_suggest_integer_field(client, devices):
     assert suggest(client, field="size", q="3").json()["values"] == [30]
 
 
+def test_suggest_descending_order_and_cursor_paging(client, devices):
+    assert suggest(client, field="name", order="desc").json()["values"] == [
+        "gamma",
+        "delta",
+        "beta",
+        "alpine",
+        "alpha",
+    ]
+    seen, cursor = [], None
+    for _ in range(10):
+        body = suggest(client, field="name", order="desc", limit=2, cursor=cursor).json()
+        assert len(body["values"]) <= 2
+        seen += body["values"]
+        cursor = body["next_cursor"]
+        if cursor is None:
+            break
+    assert seen == ["gamma", "delta", "beta", "alpine", "alpha"]
+
+
+def test_suggest_rejects_unknown_order(client, devices):
+    assert suggest(client, field="name", order="sideways").status_code == 400
+
+
 @pytest.mark.parametrize("field", ["meta", "active", "nope", "bad field", "devices"])
 def test_suggest_rejects_unsupported_fields(client, devices, field):
     model = "Team" if field == "devices" else "Device"

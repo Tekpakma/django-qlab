@@ -1140,7 +1140,7 @@ class QLabSuggestMixin:
         summary="Suggest Field Values",
         description=(
             "Return distinct values of a field for typeahead inputs.\n\n"
-            "Values are ordered ascending and paged with a cursor: pass the "
+            "Values are ordered ascending (or descending with order=desc) and paged with a cursor: pass the "
             "returned next_cursor as cursor to load the following slice."
         ),
         request=SuggestRequestSerializer,
@@ -1224,13 +1224,15 @@ class QLabSuggestMixin:
             queryset = queryset.exclude(**{field_path: ""})
         if text:
             queryset = queryset.filter(**{f"{field_path}__{lookup}": text})
+        descending = params.get("order") == "desc"
         cursor = params.get("cursor")
         if cursor not in (None, ""):
-            queryset = queryset.filter(**{f"{field_path}__gt": cursor})
+            cursor_lookup = "lt" if descending else "gt"
+            queryset = queryset.filter(**{f"{field_path}__{cursor_lookup}": cursor})
 
         try:
             values = list(
-                queryset.order_by(field_path)
+                queryset.order_by(f"-{field_path}" if descending else field_path)
                 .values_list(field_path, flat=True)
                 .distinct()[: limit + 1]
             )

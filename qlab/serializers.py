@@ -156,6 +156,12 @@ class SuggestRequestSerializer(serializers.Serializer):
     match = serializers.ChoiceField(
         choices=["prefix", "contains"], required=False, default="prefix"
     )
+    order = serializers.ChoiceField(
+        choices=["asc", "desc"],
+        required=False,
+        default="asc",
+        help_text="Order of the values; desc lists the highest (e.g. the newest ids) first.",
+    )
     limit = serializers.IntegerField(required=False, min_value=1)
     cursor = serializers.CharField(
         required=False,

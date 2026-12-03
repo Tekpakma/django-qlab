@@ -315,7 +315,8 @@ inputs, scoped through your `get_queryset`:
 ```
 
 Pass `next_cursor` back as `cursor` to load the next slice. `match` may be
-`"prefix"` (default) or `"contains"`. For large tables index the suggested
+`"prefix"` (default) or `"contains"`. Values are listed ascending; `"order": "desc"`
+lists the highest first, e.g. the newest ids. For large tables index the suggested
 columns (on PostgreSQL a `text_pattern_ops` or trigram index for prefix and
 contains matching).
 
